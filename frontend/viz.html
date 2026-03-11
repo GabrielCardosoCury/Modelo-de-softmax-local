@@ -1,0 +1,1043 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description"
+        content="Visualização interativa 2D dos embeddings gerados pelo pipeline Softmax — cada ponto representa um chunk do documento." />
+    <title>Embedding Space — Visualização 2D</title>
+
+    <!-- Plotly.js CDN (versão minificada) -->
+    <script src="https://cdn.plot.ly/plotly-2.27.0.min.js" charset="utf-8"></script>
+
+    <link rel="stylesheet" href="/static/styles.css" />
+
+    <style>
+        /* ── Overrides específicos da página de visualização ── */
+
+        body {
+            overflow: hidden;
+        }
+
+        .viz-layout {
+            display: grid;
+            grid-template-columns: 1fr 380px;
+            grid-template-rows: 56px 1fr;
+            height: 100vh;
+            gap: 0;
+        }
+
+        /* ── Top Bar ── */
+        .viz-topbar {
+            grid-column: 1 / -1;
+            background: rgba(8, 11, 18, .95);
+            backdrop-filter: blur(12px);
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            align-items: center;
+            padding: 0 1.5rem;
+            gap: 1.5rem;
+            z-index: 50;
+        }
+
+        .viz-topbar-logo {
+            font-size: .88rem;
+            font-weight: 700;
+            background: var(--grad-main);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+            white-space: nowrap;
+        }
+
+        .viz-topbar-sep {
+            width: 1px;
+            height: 20px;
+            background: var(--border);
+            flex-shrink: 0;
+        }
+
+        .viz-topbar-info {
+            font-size: .78rem;
+            color: var(--text-muted);
+            flex: 1;
+        }
+
+        .viz-topbar-info span {
+            color: var(--text-secondary);
+            font-weight: 600;
+        }
+
+        .topbar-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: .4rem;
+            padding: .38rem .85rem;
+            border-radius: var(--radius-sm);
+            font-size: .78rem;
+            font-weight: 600;
+            cursor: pointer;
+            border: 1px solid var(--border);
+            background: rgba(255, 255, 255, .04);
+            color: var(--text-secondary);
+            text-decoration: none;
+            transition: all var(--transition);
+            white-space: nowrap;
+        }
+
+        .topbar-btn:hover {
+            background: rgba(255, 255, 255, .08);
+            color: var(--text-primary);
+            border-color: rgba(255, 255, 255, .12);
+        }
+
+        /* ── Plot Area ── */
+        .viz-plot-area {
+            position: relative;
+            background: var(--bg-base);
+            overflow: hidden;
+        }
+
+        #plotContainer {
+            width: 100%;
+            height: 100%;
+        }
+
+        /* Loading overlay */
+        .plot-loading {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 1.2rem;
+            background: var(--bg-base);
+            z-index: 10;
+            transition: opacity .4s;
+        }
+
+        .plot-loading.hidden {
+            display: none;
+        }
+
+        .loading-spinner-lg {
+            width: 48px;
+            height: 48px;
+            border: 3px solid rgba(124, 58, 237, .2);
+            border-top-color: #7c3aed;
+            border-radius: 50%;
+            animation: spin .8s linear infinite;
+        }
+
+        .loading-text {
+            font-size: .9rem;
+            color: var(--text-secondary);
+            font-weight: 500;
+        }
+
+        .loading-sub {
+            font-size: .78rem;
+            color: var(--text-muted);
+            margin-top: -.5rem;
+        }
+
+        /* Error overlay */
+        .plot-error {
+            position: absolute;
+            inset: 0;
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 1rem;
+            background: var(--bg-base);
+            padding: 2rem;
+            text-align: center;
+        }
+
+        .plot-error.visible {
+            display: flex;
+        }
+
+        .error-emoji {
+            font-size: 3rem;
+        }
+
+        .error-title {
+            font-size: 1.1rem;
+            font-weight: 700;
+            color: var(--text-primary);
+        }
+
+        .error-sub {
+            font-size: .85rem;
+            color: var(--text-muted);
+            max-width: 360px;
+            line-height: 1.6;
+        }
+
+        /* ── Detail Panel ── */
+        .viz-panel {
+            background: var(--bg-surface);
+            border-left: 1px solid var(--border);
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        .panel-header {
+            padding: 1.2rem 1.4rem;
+            border-bottom: 1px solid var(--border);
+            flex-shrink: 0;
+        }
+
+        .panel-title {
+            font-size: .88rem;
+            font-weight: 700;
+            color: var(--text-primary);
+            margin-bottom: .25rem;
+        }
+
+        .panel-sub {
+            font-size: .76rem;
+            color: var(--text-muted);
+        }
+
+        /* Empty state */
+        .panel-empty {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: .8rem;
+            padding: 2rem;
+            text-align: center;
+            color: var(--text-muted);
+        }
+
+        .panel-empty-icon {
+            font-size: 2.5rem;
+            opacity: .4;
+        }
+
+        .panel-empty-text {
+            font-size: .82rem;
+            line-height: 1.6;
+        }
+
+        /* Chunk detail */
+        .panel-detail {
+            flex: 1;
+            overflow-y: auto;
+            padding: 1.2rem 1.4rem;
+            display: none;
+        }
+
+        .panel-detail.visible {
+            display: block;
+        }
+
+        .panel-detail::-webkit-scrollbar {
+            width: 5px;
+        }
+
+        .panel-detail::-webkit-scrollbar-track {
+            background: transparent;
+        }
+
+        .panel-detail::-webkit-scrollbar-thumb {
+            background: rgba(255, 255, 255, .08);
+            border-radius: 3px;
+        }
+
+        .detail-chip-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: .4rem;
+            margin-bottom: 1.2rem;
+        }
+
+        .chip {
+            display: inline-flex;
+            align-items: center;
+            gap: .3rem;
+            padding: .25rem .65rem;
+            border-radius: 100px;
+            font-size: .72rem;
+            font-weight: 600;
+            letter-spacing: .02em;
+        }
+
+        .chip-purple {
+            background: rgba(124, 58, 237, .2);
+            color: #a78bfa;
+            border: 1px solid rgba(124, 58, 237, .3);
+        }
+
+        .chip-blue {
+            background: rgba(37, 99, 235, .2);
+            color: #60a5fa;
+            border: 1px solid rgba(37, 99, 235, .3);
+        }
+
+        .chip-green {
+            background: rgba(16, 185, 129, .2);
+            color: #34d399;
+            border: 1px solid rgba(16, 185, 129, .3);
+        }
+
+        .chip-mono {
+            font-family: 'JetBrains Mono', monospace;
+        }
+
+        .detail-section-title {
+            font-size: .72rem;
+            font-weight: 700;
+            letter-spacing: .08em;
+            text-transform: uppercase;
+            color: var(--text-muted);
+            margin-bottom: .65rem;
+        }
+
+        .detail-text-box {
+            background: rgba(255, 255, 255, .03);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-md);
+            padding: 1rem 1.1rem;
+            font-size: .83rem;
+            color: var(--text-secondary);
+            line-height: 1.75;
+            word-break: break-word;
+            margin-bottom: 1.4rem;
+            max-height: 260px;
+            overflow-y: auto;
+        }
+
+        .detail-text-box::-webkit-scrollbar {
+            width: 4px;
+        }
+
+        .detail-text-box::-webkit-scrollbar-thumb {
+            background: rgba(255, 255, 255, .1);
+            border-radius: 2px;
+        }
+
+        /* Coords section */
+        .coords-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: .75rem;
+            margin-bottom: 1.4rem;
+        }
+
+        .coord-item {
+            background: rgba(255, 255, 255, .03);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            padding: .75rem .9rem;
+            text-align: center;
+        }
+
+        .coord-axis {
+            font-size: .68rem;
+            font-weight: 700;
+            letter-spacing: .1em;
+            text-transform: uppercase;
+            color: var(--text-muted);
+            margin-bottom: .3rem;
+        }
+
+        .coord-value {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: .9rem;
+            font-weight: 700;
+            color: #a78bfa;
+        }
+
+        .coord-label {
+            font-size: .66rem;
+            color: var(--text-muted);
+            margin-top: .2rem;
+        }
+
+        /* Softmax explainer */
+        .explainer-box {
+            background: rgba(124, 58, 237, .06);
+            border: 1px solid rgba(124, 58, 237, .2);
+            border-radius: var(--radius-md);
+            padding: .9rem 1rem;
+            margin-bottom: 1.2rem;
+        }
+
+        .explainer-title {
+            font-size: .72rem;
+            font-weight: 700;
+            color: #a78bfa;
+            margin-bottom: .4rem;
+            letter-spacing: .04em;
+        }
+
+        .explainer-text {
+            font-size: .76rem;
+            color: var(--text-muted);
+            line-height: 1.6;
+        }
+
+        /* Mini bar chart of top dims */
+        .dim-bars {
+            margin-bottom: 1.2rem;
+        }
+
+        .dim-bar-row {
+            display: flex;
+            align-items: center;
+            gap: .6rem;
+            margin-bottom: .4rem;
+        }
+
+        .dim-bar-label {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: .68rem;
+            color: var(--text-muted);
+            width: 42px;
+            flex-shrink: 0;
+            text-align: right;
+        }
+
+        .dim-bar-track {
+            flex: 1;
+            height: 6px;
+            background: rgba(255, 255, 255, .05);
+            border-radius: 3px;
+            overflow: hidden;
+        }
+
+        .dim-bar-fill {
+            height: 100%;
+            background: var(--grad-main);
+            border-radius: 3px;
+            transition: width .6s cubic-bezier(.4, 0, .2, 1);
+        }
+
+        .dim-bar-val {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: .68rem;
+            color: #60a5fa;
+            width: 64px;
+            flex-shrink: 0;
+        }
+
+        /* Neighbors list */
+        .neighbors-list {
+            display: flex;
+            flex-direction: column;
+            gap: .5rem;
+        }
+
+        .neighbor-item {
+            background: rgba(255, 255, 255, .03);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            padding: .65rem .9rem;
+            cursor: pointer;
+            transition: all var(--transition);
+            display: flex;
+            gap: .75rem;
+            align-items: flex-start;
+        }
+
+        .neighbor-item:hover {
+            border-color: rgba(124, 58, 237, .4);
+            background: rgba(124, 58, 237, .06);
+        }
+
+        .neighbor-id {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: .7rem;
+            color: #a78bfa;
+            flex-shrink: 0;
+            margin-top: .1rem;
+        }
+
+        .neighbor-preview {
+            font-size: .76rem;
+            color: var(--text-muted);
+            line-height: 1.5;
+            overflow: hidden;
+            display: -webkit-box;
+            -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical;
+        }
+
+        .neighbor-dist {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: .66rem;
+            color: var(--text-muted);
+            flex-shrink: 0;
+            margin-top: .1rem;
+        }
+
+        /* ── Legend ── */
+        .viz-legend {
+            position: absolute;
+            bottom: 1rem;
+            left: 1rem;
+            background: rgba(14, 19, 32, .85);
+            backdrop-filter: blur(8px);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-md);
+            padding: .75rem 1rem;
+            font-size: .72rem;
+            color: var(--text-muted);
+            pointer-events: none;
+        }
+
+        .legend-row {
+            display: flex;
+            align-items: center;
+            gap: .5rem;
+            margin-bottom: .25rem;
+        }
+
+        .legend-row:last-child {
+            margin-bottom: 0;
+        }
+
+        .legend-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            flex-shrink: 0;
+        }
+
+        /* Search bar */
+        .search-bar {
+            padding: .8rem 1.4rem;
+            border-bottom: 1px solid var(--border);
+            flex-shrink: 0;
+        }
+
+        .search-input {
+            width: 100%;
+            padding: .5rem .8rem;
+            background: rgba(255, 255, 255, .04);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            color: var(--text-primary);
+            font-family: 'Inter', sans-serif;
+            font-size: .82rem;
+            outline: none;
+            transition: border-color var(--transition);
+        }
+
+        .search-input::placeholder {
+            color: var(--text-muted);
+        }
+
+        .search-input:focus {
+            border-color: var(--border-focus);
+        }
+
+        /* Chunk counter indicator */
+        .chunk-indicator {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: .5rem 1.4rem;
+            border-bottom: 1px solid var(--border);
+            flex-shrink: 0;
+        }
+
+        .chunk-nav-btn {
+            padding: .3rem .6rem;
+            background: none;
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            color: var(--text-muted);
+            cursor: pointer;
+            font-size: .8rem;
+            transition: all var(--transition);
+        }
+
+        .chunk-nav-btn:hover {
+            border-color: rgba(124, 58, 237, .4);
+            color: #a78bfa;
+        }
+
+        .chunk-nav-btn:disabled {
+            opacity: .3;
+            cursor: not-allowed;
+        }
+
+        .chunk-counter-text {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: .76rem;
+            color: var(--text-muted);
+        }
+
+        .chunk-counter-text span {
+            color: #a78bfa;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="viz-layout">
+
+        <!-- ── Top Bar ── -->
+        <nav class="viz-topbar" role="navigation">
+            <span class="viz-topbar-logo">🧠 Embedding Space</span>
+            <div class="viz-topbar-sep"></div>
+            <div class="viz-topbar-info" id="topbarInfo">
+                Carregando dados do pipeline...
+            </div>
+            <a href="/" class="topbar-btn" aria-label="Voltar ao pipeline">← Pipeline</a>
+            <a href="/download" class="topbar-btn" id="downloadTopBtn" aria-label="Download CSV">⬇ CSV</a>
+        </nav>
+
+        <!-- ── Plot Area ── -->
+        <main class="viz-plot-area" role="main">
+
+            <!-- Loading overlay -->
+            <div class="plot-loading" id="plotLoading">
+                <div class="loading-spinner-lg"></div>
+                <div class="loading-text">Aplicando PCA e renderizando...</div>
+                <div class="loading-sub">Reduzindo 768 dimensões → 2D</div>
+            </div>
+
+            <!-- Error overlay -->
+            <div class="plot-error" id="plotError">
+                <div class="error-emoji">🔬</div>
+                <div class="error-title">Nenhum embedding disponível</div>
+                <div class="error-sub">
+                    Execute o pipeline primeiro: faça upload de um documento, configure os
+                    parâmetros e clique em <b>Processar Pipeline</b>.
+                    <br /><br />
+                    <a href="/" class="topbar-btn" style="display:inline-flex;">← Ir para o Pipeline</a>
+                </div>
+            </div>
+
+            <!-- Plotly container -->
+            <div id="plotContainer"></div>
+
+            <!-- ── Legend ── -->
+            <div class="viz-legend" id="vizLegend" style="display:none;">
+                <div class="legend-row">
+                    <div class="legend-dot" style="background: #7c3aed; box-shadow: 0 0 6px #7c3aed;"></div>
+                    Chunk (clique para ver conteúdo)
+                </div>
+                <div class="legend-row">
+                    <div class="legend-dot" style="background: #f59e0b; box-shadow: 0 0 6px #f59e0b;"></div>
+                    Chunk selecionado
+                </div>
+                <div class="legend-row">
+                    <div class="legend-dot" style="background: #10b981; box-shadow: 0 0 6px #10b981;"></div>
+                    Vizinhos próximos
+                </div>
+            </div>
+        </main>
+
+        <!-- ── Detail Panel ── -->
+        <aside class="viz-panel" role="complementary" aria-label="Painel de detalhes do chunk">
+
+            <div class="panel-header">
+                <div class="panel-title">Detalhes do Chunk</div>
+                <div class="panel-sub" id="panelSub">Clique em um ponto para explorar</div>
+            </div>
+
+            <!-- Search -->
+            <div class="search-bar">
+                <input type="search" id="searchInput" class="search-input" placeholder="🔍  Buscar texto nos chunks..."
+                    aria-label="Buscar chunks" />
+            </div>
+
+            <!-- Navigation -->
+            <div class="chunk-indicator" id="chunkIndicator" style="display:none;">
+                <button class="chunk-nav-btn" id="prevChunkBtn" aria-label="Chunk anterior">◀</button>
+                <span class="chunk-counter-text" id="chunkCounterText"><span>—</span></span>
+                <button class="chunk-nav-btn" id="nextChunkBtn" aria-label="Próximo chunk">▶</button>
+            </div>
+
+            <!-- Empty state -->
+            <div class="panel-empty" id="panelEmpty">
+                <div class="panel-empty-icon">🔵</div>
+                <div class="panel-empty-text">
+                    Cada ponto no gráfico representa um <b>chunk</b> do seu documento.<br /><br />
+                    Os pontos próximos têm <b>conteúdo semelhante</b>.
+                    Pontos distantes têm conteúdos muito diferentes.<br /><br />
+                    <b>Clique</b> em qualquer ponto para ver o texto completo e as coordenadas no espaço de embedding.
+                </div>
+            </div>
+
+            <!-- Detail content -->
+            <div class="panel-detail" id="panelDetail">
+
+                <!-- Chips -->
+                <div class="detail-chip-row" id="detailChips"></div>
+
+                <!-- Full text -->
+                <div class="detail-section-title">📄 Texto do Chunk</div>
+                <div class="detail-text-box" id="detailText"></div>
+
+                <!-- PCA Coordinates -->
+                <div class="detail-section-title">📍 Coordenadas no Espaço 2D (PCA)</div>
+                <div class="coords-grid">
+                    <div class="coord-item">
+                        <div class="coord-axis">PC1 (x)</div>
+                        <div class="coord-value" id="coordX">—</div>
+                        <div class="coord-label">Componente Principal 1</div>
+                    </div>
+                    <div class="coord-item">
+                        <div class="coord-axis">PC2 (y)</div>
+                        <div class="coord-value" id="coordY">—</div>
+                        <div class="coord-label">Componente Principal 2</div>
+                    </div>
+                </div>
+
+                <!-- Softmax explainer -->
+                <div class="explainer-box">
+                    <div class="explainer-title">💡 Como funciona?</div>
+                    <div class="explainer-text" id="explainerText">
+                        O embedding deste chunk é um vetor de 768 valores que somam 1.0 (softmax).
+                        O PCA projeta esse vetor de alta dimensão neste ponto 2D, preservando a
+                        estrutura de similaridade do espaço original.
+                    </div>
+                </div>
+
+                <!-- Nearest neighbors -->
+                <div class="detail-section-title" id="neighborsTitle">🔗 Chunks Mais Próximos</div>
+                <div class="neighbors-list" id="neighborsList"></div>
+
+            </div>
+        </aside>
+
+    </div><!-- .viz-layout -->
+
+    <script>
+        // ─── Config ────────────────────────────────────────────────────────────────────
+        const API = 'http://localhost:8000';
+
+        // ─── State ────────────────────────────────────────────────────────────────────
+        let allPoints = [];
+        let selectedIdx = null;
+        let highlightedIds = new Set();
+        let searchResults = [];
+        let searchIdx = 0;
+
+        // ─── DOM ──────────────────────────────────────────────────────────────────────
+        const plotContainer = document.getElementById('plotContainer');
+        const plotLoading = document.getElementById('plotLoading');
+        const plotError = document.getElementById('plotError');
+        const vizLegend = document.getElementById('vizLegend');
+        const topbarInfo = document.getElementById('topbarInfo');
+        const panelEmpty = document.getElementById('panelEmpty');
+        const panelDetail = document.getElementById('panelDetail');
+        const panelSub = document.getElementById('panelSub');
+        const detailChips = document.getElementById('detailChips');
+        const detailText = document.getElementById('detailText');
+        const coordX = document.getElementById('coordX');
+        const coordY = document.getElementById('coordY');
+        const neighborsList = document.getElementById('neighborsList');
+        const searchInput = document.getElementById('searchInput');
+        const chunkIndicator = document.getElementById('chunkIndicator');
+        const prevChunkBtn = document.getElementById('prevChunkBtn');
+        const nextChunkBtn = document.getElementById('nextChunkBtn');
+        const chunkCounterText = document.getElementById('chunkCounterText');
+
+        // ─── Fetch Data ──────────────────────────────────────────────────────────────────────────────
+        async function loadData() {
+            try {
+                // First check if the pipeline has finished
+                const statusRes = await fetch(`${API}/status`);
+                if (statusRes.ok) {
+                    const status = await statusRes.json();
+                    if (status.status === 'processing') {
+                        // Pipeline still running — poll and retry
+                        plotLoading.querySelector('.loading-text').textContent = 'Pipeline ainda processando...';
+                        plotLoading.querySelector('.loading-sub').textContent = 'A visualização abre automaticamente quando terminar';
+                        setTimeout(loadData, 1500);
+                        return;
+                    }
+                    if (status.status !== 'done') {
+                        // idle or error — no data available
+                        throw new Error('no_pipeline');
+                    }
+                }
+
+                const res = await fetch(`${API}/viz-data`);
+                if (!res.ok) throw new Error('no_data');
+                const data = await res.json();
+
+                allPoints = data.points;
+
+                topbarInfo.innerHTML =
+                    `<span>${allPoints.length}</span> chunks · PCA 768→2D · clique em qualquer ponto para explorar`;
+
+                plotLoading.classList.add('hidden');
+                vizLegend.style.display = 'block';
+
+                renderPlot(allPoints);
+
+            } catch (e) {
+                // Ensure loading is fully hidden
+                plotLoading.classList.add('hidden');
+                plotError.classList.add('visible');
+            }
+        }
+
+        // ─── Render Plot ──────────────────────────────────────────────────────────────
+        function renderPlot(points, highlightSet = new Set(), selectedId = null) {
+            const x = points.map(p => p.x);
+            const y = points.map(p => p.y);
+            const ids = points.map(p => p.chunk_id);
+            const texts = points.map(p => p.text_preview);
+            const words = points.map(p => p.word_count);
+
+            // Color per point
+            const colors = points.map(p => {
+                if (p.chunk_id === selectedId) return '#f59e0b';
+                if (highlightSet.has(p.chunk_id)) return '#10b981';
+                return '#7c3aed';
+            });
+
+            const sizes = points.map(p => {
+                if (p.chunk_id === selectedId) return 14;
+                if (highlightSet.has(p.chunk_id)) return 11;
+                return 8;
+            });
+
+            const opacities = points.map(p => {
+                if (highlightSet.size === 0 || p.chunk_id === selectedId || highlightSet.has(p.chunk_id)) return 1;
+                return 0.25;
+            });
+
+            const trace = {
+                type: 'scatter',
+                mode: 'markers',
+                x, y,
+                customdata: ids.map((id, i) => [id, texts[i], words[i]]),
+                hovertemplate:
+                    '<b>Chunk #%{customdata[0]}</b><br>' +
+                    '%{customdata[1]}<br>' +
+                    '<i>%{customdata[2]} palavras</i><extra></extra>',
+                marker: {
+                    color: colors,
+                    size: sizes,
+                    opacity: opacities,
+                    line: {
+                        color: colors.map(c => c === '#f59e0b' ? '#fff' : 'rgba(255,255,255,.15)'),
+                        width: colors.map(c => c === '#f59e0b' ? 2 : 0.5),
+                    },
+                    symbol: 'circle',
+                },
+                hoverlabel: {
+                    bgcolor: '#0e1320',
+                    bordercolor: 'rgba(124,58,237,.5)',
+                    font: { family: 'Inter, sans-serif', size: 12, color: '#f1f5f9' },
+                },
+            };
+
+            const layout = {
+                paper_bgcolor: 'transparent',
+                plot_bgcolor: 'transparent',
+                margin: { t: 20, r: 20, b: 40, l: 50 },
+                xaxis: {
+                    title: { text: 'PC1 — Eixo de maior variância', font: { size: 11, color: '#475569' } },
+                    gridcolor: 'rgba(255,255,255,.04)',
+                    zerolinecolor: 'rgba(255,255,255,.08)',
+                    tickfont: { size: 10, color: '#475569' },
+                    tickformat: '.2f',
+                },
+                yaxis: {
+                    title: { text: 'PC2 — 2º eixo de maior variância', font: { size: 11, color: '#475569' } },
+                    gridcolor: 'rgba(255,255,255,.04)',
+                    zerolinecolor: 'rgba(255,255,255,.08)',
+                    tickfont: { size: 10, color: '#475569' },
+                    tickformat: '.2f',
+                },
+                font: { family: 'Inter, sans-serif' },
+                showlegend: false,
+                dragmode: 'pan',
+                /* subtle grid lines to evoke "embedding space" feeling */
+                shapes: [
+                    {
+                        type: 'line', x0: 0, x1: 0, y0: -2, y1: 2,
+                        line: { color: 'rgba(124,58,237,.15)', width: 1, dash: 'dot' }
+                    },
+                    {
+                        type: 'line', y0: 0, y1: 0, x0: -2, x1: 2,
+                        line: { color: 'rgba(124,58,237,.15)', width: 1, dash: 'dot' }
+                    },
+                ],
+            };
+
+            const config = {
+                responsive: true,
+                displayModeBar: true,
+                modeBarButtonsToRemove: ['select2d', 'lasso2d', 'autoScale2d', 'toggleSpikelines'],
+                displaylogo: false,
+                scrollZoom: true,
+                toImageButtonOptions: {
+                    format: 'png',
+                    filename: 'embedding-space',
+                    width: 1600,
+                    height: 900,
+                },
+            };
+
+            // Clear and redraw
+            Plotly.react(plotContainer, [trace], layout, config);
+
+            // Register click handler AFTER Plotly has initialized the element
+            // (plotContainer.on() is added by Plotly — not available on a plain div)
+            if (!plotContainer._clickListenerAttached) {
+                plotContainer._clickListenerAttached = true;
+                plotContainer.on('plotly_click', (data) => {
+                    if (!data || !data.points || !data.points[0]) return;
+                    const pt = data.points[0];
+                    const [chunkId] = pt.customdata;
+                    const fullPoint = allPoints.find(p => p.chunk_id === chunkId);
+                    if (fullPoint) selectPoint(fullPoint);
+                });
+            }
+        } // end renderPlot()
+
+        function selectPoint(point) {
+            selectedIdx = point.chunk_id;
+
+            // Compute nearest neighbors (Euclidean distance in 2D)
+            const neighbors = allPoints
+                .filter(p => p.chunk_id !== point.chunk_id)
+                .map(p => ({
+                    ...p,
+                    dist: Math.sqrt((p.x - point.x) ** 2 + (p.y - point.y) ** 2),
+                }))
+                .sort((a, b) => a.dist - b.dist)
+                .slice(0, 4);
+
+            const neighborIds = new Set(neighbors.map(n => n.chunk_id));
+
+            // Redraw with highlights
+            renderPlot(allPoints, neighborIds, point.chunk_id);
+
+            // Update panel
+            showDetail(point, neighbors);
+        }
+
+        // ─── Panel Update ─────────────────────────────────────────────────────────────
+        function showDetail(point, neighbors) {
+            panelEmpty.style.display = 'none';
+            panelDetail.classList.add('visible');
+            panelSub.textContent = `Chunk #${point.chunk_id} selecionado`;
+            chunkIndicator.style.display = 'flex';
+
+            // Update nav buttons
+            updateNavButtons(point.chunk_id);
+
+            // Chips
+            detailChips.innerHTML = `
+    <span class="chip chip-purple">Chunk #${point.chunk_id}</span>
+    <span class="chip chip-blue">${point.word_count} palavras</span>
+    <span class="chip chip-green chip-mono">PC1: ${point.x.toFixed(4)}</span>
+    <span class="chip chip-green chip-mono">PC2: ${point.y.toFixed(4)}</span>
+  `;
+
+            // Full text
+            detailText.textContent = point.text;
+
+            // Coords
+            coordX.textContent = point.x.toFixed(6);
+            coordY.textContent = point.y.toFixed(6);
+
+            // Neighbors
+            neighborsList.innerHTML = '';
+            if (neighbors.length === 0) {
+                neighborsList.innerHTML = '<p style="color:var(--text-muted);font-size:.8rem;">Nenhum vizinho encontrado.</p>';
+            } else {
+                neighbors.forEach(n => {
+                    const el = document.createElement('div');
+                    el.className = 'neighbor-item';
+                    el.setAttribute('role', 'button');
+                    el.setAttribute('tabindex', '0');
+                    el.setAttribute('aria-label', `Ver Chunk ${n.chunk_id}`);
+                    el.innerHTML = `
+        <span class="neighbor-id">#${n.chunk_id}</span>
+        <span class="neighbor-preview">${escHtml(n.text_preview)}</span>
+        <span class="neighbor-dist">Δ ${n.dist.toFixed(3)}</span>
+      `;
+                    el.addEventListener('click', () => selectPoint(n));
+                    el.addEventListener('keydown', (e) => { if (e.key === 'Enter') selectPoint(n); });
+                    neighborsList.appendChild(el);
+                });
+            }
+        }
+
+        // ─── Navigation Buttons ───────────────────────────────────────────────────────
+        function updateNavButtons(currentId) {
+            const idx = allPoints.findIndex(p => p.chunk_id === currentId);
+            chunkCounterText.innerHTML = `Chunk <span>${currentId + 1}</span> de ${allPoints.length}`;
+            prevChunkBtn.disabled = idx <= 0;
+            nextChunkBtn.disabled = idx >= allPoints.length - 1;
+        }
+
+        prevChunkBtn.addEventListener('click', () => {
+            const idx = allPoints.findIndex(p => p.chunk_id === selectedIdx);
+            if (idx > 0) selectPoint(allPoints[idx - 1]);
+        });
+
+        nextChunkBtn.addEventListener('click', () => {
+            const idx = allPoints.findIndex(p => p.chunk_id === selectedIdx);
+            if (idx < allPoints.length - 1) selectPoint(allPoints[idx + 1]);
+        });
+
+        // ─── Search ───────────────────────────────────────────────────────────────────
+        searchInput.addEventListener('input', () => {
+            const q = searchInput.value.trim().toLowerCase();
+            if (!q) {
+                renderPlot(allPoints);
+                searchResults = [];
+                searchIdx = 0;
+                return;
+            }
+
+            searchResults = allPoints.filter(p => p.text.toLowerCase().includes(q));
+            const matchIds = new Set(searchResults.map(p => p.chunk_id));
+
+            // Highlight matches
+            const colors = allPoints.map(p => matchIds.has(p.chunk_id) ? '#f59e0b' : '#7c3aed');
+            const sizes = allPoints.map(p => matchIds.has(p.chunk_id) ? 12 : 7);
+            const opacities = allPoints.map(p => matchIds.has(p.chunk_id) ? 1 : 0.15);
+
+            Plotly.restyle(plotContainer, {
+                'marker.color': [colors],
+                'marker.size': [sizes],
+                'marker.opacity': [opacities],
+            });
+
+            // Jump to first result
+            if (searchResults.length > 0) {
+                searchIdx = 0;
+                selectPoint(searchResults[0]);
+            }
+        });
+
+        // ─── Helpers ──────────────────────────────────────────────────────────────────
+        function escHtml(s) {
+            return String(s)
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        }
+
+        // ─── Init ─────────────────────────────────────────────────────────────────────
+        window.addEventListener('DOMContentLoaded', loadData);
+        window.addEventListener('resize', () => {
+            if (allPoints.length) Plotly.relayout(plotContainer, {});
+        });
+    </script>
+</body>
+
+</html>

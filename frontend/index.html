@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description"
+        content="Pipeline local de geração de embeddings usando Softmax — faça upload de documentos PDF ou Word e exporte vetores para CSV." />
+    <title>Softmax Embedding Pipeline</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+</head>
+
+<body>
+    <div class="app-wrapper">
+
+        <!-- ── Header ── -->
+        <header class="header">
+            <div class="header-badge">
+                <span class="dot"></span>
+                Modelo Local · Sem API Externa
+            </div>
+            <h1>Softmax Embedding Pipeline</h1>
+            <p>
+                Faça upload de um documento <b>.pdf</b> ou <b>.docx</b>, defina os parâmetros
+                de chunking e gere vetores de embedding usando softmax local — sem depender de
+                nenhuma API externa.
+            </p>
+            <div class="formula-card">
+                <span class="formula-label">Fórmula</span>
+                <span class="formula-text">σ(z)ᵢ = eᶻⁱ / Σⱼ₌₁ᴷ eᶻʲ</span>
+            </div>
+        </header>
+
+        <!-- ── Row 1: Upload + Config ── -->
+        <div class="main-grid">
+
+            <!-- Upload Card -->
+            <div class="card">
+                <div class="card-header">
+                    <div class="card-icon icon-upload">📄</div>
+                    <div>
+                        <div class="card-title">Upload do Documento</div>
+                        <div class="card-subtitle">Arraste ou clique para selecionar</div>
+                    </div>
+                </div>
+
+                <div id="dropZone" class="drop-zone" role="button" aria-label="Área de upload">
+                    <span class="drop-icon">📂</span>
+                    <div class="drop-title">Arraste seu arquivo aqui</div>
+                    <div class="drop-sub">Suporta .pdf e .docx · Máx. 50 MB</div>
+                    <input type="file" id="fileInput" accept=".pdf,.docx" hidden aria-hidden="true" />
+                </div>
+
+                <div id="fileInfo" class="file-info" role="status">
+                    <span class="file-info-icon">✅</span>
+                    <div>
+                        <div class="file-info-name" id="fileName">—</div>
+                        <div class="file-info-size" id="fileSize">—</div>
+                    </div>
+                </div>
+
+                <div id="uploadError" class="alert alert-error" style="display:none; margin-top:1rem;">
+                    <span>⚠️</span>
+                    <span id="uploadErrorMsg"></span>
+                </div>
+            </div>
+
+            <!-- Config Card -->
+            <div class="card">
+                <div class="card-header">
+                    <div class="card-icon icon-config">⚙️</div>
+                    <div>
+                        <div class="card-title">Parâmetros do Pipeline</div>
+                        <div class="card-subtitle">Configure chunking e dimensões</div>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label for="chunkSize">
+                        Tamanho do Chunk
+                        <span class="label-badge">chunk_size</span>
+                    </label>
+                    <input type="range" id="chunkSize" min="20" max="500" step="10" value="200"
+                        aria-label="Tamanho do chunk em palavras" />
+                    <div class="range-display">
+                        <span class="range-limits">20 palavras</span>
+                        <span class="range-value" id="chunkSizeVal">200 palavras</span>
+                        <span class="range-limits">500 palavras</span>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label for="overlap">
+                        Sobreposição (Overlap)
+                        <span class="label-badge">overlap</span>
+                    </label>
+                    <input type="range" id="overlap" min="0" max="150" step="5" value="50"
+                        aria-label="Sobreposição entre chunks em palavras" />
+                    <div class="range-display">
+                        <span class="range-limits">0</span>
+                        <span class="range-value" id="overlapVal">50 palavras</span>
+                        <span class="range-limits">150</span>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label for="vocabDim">
+                        Dimensões do Embedding
+                        <span class="label-badge">K</span>
+                    </label>
+                    <select id="vocabDim" aria-label="Dimensões do vetor de embedding">
+                        <option value="256">256 dimensões</option>
+                        <option value="512">512 dimensões</option>
+                        <option value="768" selected>768 dimensões (padrão)</option>
+                        <option value="1024">1024 dimensões</option>
+                    </select>
+                </div>
+
+                <button id="processBtn" class="btn btn-primary" disabled>
+                    <span id="processBtnIcon">🚀</span>
+                    <span id="processBtnText">Processar Pipeline</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- ── Processing Card ── -->
+        <div id="processingSection" class="card section" style="margin-bottom:1.5rem;">
+            <div class="card-header">
+                <div class="card-icon icon-process">⚡</div>
+                <div>
+                    <div class="card-title">Executando Pipeline</div>
+                    <div class="card-subtitle" id="statusLabel">Aguardando...</div>
+                </div>
+            </div>
+
+            <!-- Pipeline Steps -->
+            <div class="pipeline-steps" role="list">
+                <div class="pipeline-step" id="step-parsing" role="listitem">
+                    <span class="step-emoji">📖</span>
+                    <div class="step-name">Parsing</div>
+                </div>
+                <div class="pipeline-step" id="step-chunking" role="listitem">
+                    <span class="step-emoji">✂️</span>
+                    <div class="step-name">Chunking</div>
+                </div>
+                <div class="pipeline-step" id="step-embedding" role="listitem">
+                    <span class="step-emoji">🧠</span>
+                    <div class="step-name">Softmax</div>
+                </div>
+                <div class="pipeline-step" id="step-exporting" role="listitem">
+                    <span class="step-emoji">💾</span>
+                    <div class="step-name">Exportar CSV</div>
+                </div>
+            </div>
+
+            <!-- Progress -->
+            <div class="progress-container">
+                <div class="progress-header">
+                    <span class="progress-label" id="progressLabel">Iniciando...</span>
+                    <span class="progress-pct" id="progressPct">0%</span>
+                </div>
+                <div class="progress-bar" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100">
+                    <div class="progress-fill" id="progressFill"></div>
+                </div>
+            </div>
+
+            <div id="processingError" class="alert alert-error" style="display:none;">
+                <span>❌</span>
+                <span id="processingErrorMsg"></span>
+            </div>
+        </div>
+
+        <!-- ── Results Card ── -->
+        <div id="resultsSection" class="card section">
+            <div class="card-header">
+                <div class="card-icon icon-result">✨</div>
+                <div>
+                    <div class="card-title">Embeddings Gerados</div>
+                    <div class="card-subtitle">Pipeline concluído com sucesso</div>
+                </div>
+            </div>
+
+            <!-- Stats -->
+            <div class="stats-grid" id="statsGrid">
+                <div class="stat-item">
+                    <div class="stat-value" id="statChunks">—</div>
+                    <div class="stat-label">Chunks</div>
+                </div>
+                <div class="stat-item">
+                    <div class="stat-value" id="statWords">—</div>
+                    <div class="stat-label">Palavras</div>
+                </div>
+                <div class="stat-item">
+                    <div class="stat-value" id="statDim">768</div>
+                    <div class="stat-label">Dimensões (K)</div>
+                </div>
+                <div class="stat-item">
+                    <div class="stat-value" id="statOverlap">—</div>
+                    <div class="stat-label">Overlap</div>
+                </div>
+                <div class="stat-item">
+                    <div class="stat-value" id="statVocab">—</div>
+                    <div class="stat-label">Tokens Únicos</div>
+                </div>
+                <div class="stat-item">
+                    <div class="stat-value" id="statChunkSize">—</div>
+                    <div class="stat-label">Chunk Size</div>
+                </div>
+            </div>
+
+            <!-- Preview Table -->
+            <div class="table-wrapper">
+                <table id="previewTable" aria-label="Preview dos embeddings gerados">
+                    <thead>
+                        <tr>
+                            <th>Chunk ID</th>
+                            <th>Texto (preview)</th>
+                            <th>dim_0</th>
+                            <th>dim_1</th>
+                            <th>dim_2</th>
+                            <th>dim_3</th>
+                            <th>dim_4</th>
+                            <th>… (768 dims)</th>
+                        </tr>
+                    </thead>
+                    <tbody id="previewBody">
+                    </tbody>
+                </table>
+            </div>
+
+            <!-- Action Buttons -->
+            <div style="display:flex; gap:1rem; flex-wrap:wrap;">
+                <a id="vizBtn" href="/viz" target="_blank" class="btn btn-primary"
+                    style="text-decoration:none;flex:1.2;">
+                    🔵 &nbsp;Visualizar Embeddings 2D
+                </a>
+                <button id="downloadBtn" class="btn btn-success">
+                    ⬇️ &nbsp;Download CSV
+                </button>
+                <button id="resetBtn" class="btn btn-secondary">
+                    🔄 &nbsp;Novo Documento
+                </button>
+            </div>
+        </div>
+
+    </div><!-- .app-wrapper -->
+
+    <footer class="footer">
+        Softmax Embedding Pipeline &mdash; Modelo local <span>σ(z)ᵢ = eᶻⁱ / Σeᶻʲ</span> · K=768
+    </footer>
+
+    <script src="/static/app.js"></script>
+</body>
+
+</html>
